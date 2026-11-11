@@ -1,0 +1,10 @@
+{
+  "name": "JobMate AI \u2014 Career Assistant",
+  "short_name": "JobMate AI",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f8fc",
+  "theme_color": "#102a56",
+  "description": "Find suitable jobs, review fit and prepare applications with human approval.",
+  "icons": []
+}
