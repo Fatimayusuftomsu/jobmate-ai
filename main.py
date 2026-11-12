@@ -7,12 +7,12 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
-from openai import OpenAI
 
 load_dotenv()
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DATABASE_PATH", os.path.join(APP_DIR, "jobmate.sqlite3"))
-MODEL = os.getenv("OPENAI_MODEL", "gpt-6-astra")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "change-this-before-deploying")
 WA_TOKEN = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
 WA_PHONE_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
