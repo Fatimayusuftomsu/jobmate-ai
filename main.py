@@ -132,38 +132,88 @@ def jobs(authorization: Optional[str] = Header(None)):
     return [public_job(r) for r in rows]
 
 @app.post("/api/search")
+
 def search(req: SearchRequest, authorization: Optional[str] = Header(None)):
     auth(authorization)
-    if not os.getenv("OPENAI_API_KEY"):
-        raise HTTPException(503, "OPENAI_API_KEY is not configured on the server.")
+
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        raise HTTPException(503, "GEMINI_API_KEY is not configured on the server.")
+
     domains = [d.strip() for d in req.domains if d.strip()]
     domain_note = ", ".join(domains) if domains else "official employer career sites and reputable job boards"
+
     prompt = f"""
 Find current, live remote/international job postings suitable for a candidate based in Nigeria.
 Search request: {req.query}
 Preferred sources: {domain_note}
 Candidate profile (not independently documentary verified): {json.dumps(PROFILE)}
-Hard requirements for qualifying: explicitly accepts applicants based in Nigeria; advertised compensation at least USD 36,000 annualized; role is paid; original source and application URL available.
-Return up to 15 candidate postings as a JSON array with fields:
-title, company, location, salary, annual_usd (number or null), nigeria_eligible ("Yes", "No", or "Unverified"),
-source_url, application_url, deadline, requirements (array), fit_summary, evidence (array of objects with requirement and profile_evidence),
-gaps (array), fit_score (integer 0-100), verification_note.
-Never infer salary or Nigeria eligibility. If either is unknown, mark unknown/unverified. Distinguish profile statements from verified documentary proof. Never invent candidate qualifications. Exclude expired, unpaid, commission-only, suspicious or vague postings. Do not apply, fill forms, contact employers or send messages. JSON only, no markdown.
+
+Hard requirements:
+- Explicitly accepts applicants based in Nigeria.
+- Advertised compensation at least USD 36,000 annualized.
+- Paid role, with original source and application URL available.
+
+Return up to 15 postings as a JSON array with fields:
+title, company, location, salary, annual_usd, nigeria_eligible,
+source_url, application_url, deadline, requirements, fit_summary,
+evidence, gaps, fit_score, verification_note.
+
+Never infer salary or Nigeria eligibility. If unknown, mark unverified.
+Distinguish profile statements from verified documentary proof.
+Never invent qualifications.
+Exclude expired, unpaid, commission-only, suspicious or vague postings.
+Do not apply, fill forms, contact employers or send messages.
+Return JSON only, no markdown.
 """
+
     try:
-        client = OpenAI()
-        resp = client.responses.create(model=MODEL, tools=[{"type":"web_search"}], input=prompt)
-        raw = resp.output_text.strip()
+        import httpx
+
+        response = httpx.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
+            headers={
+                "x-goog-api-key": api_key,
+                "Content-Type": "application/json"
+            },
+            json={
+                "contents": [{
+                    "parts": [{"text": prompt}]
+                }],
+                "tools": [{"google_search": {}}]
+            },
+            timeout=120
+        )
+
+        response.raise_for_status()
+        result = response.json()
+
+        candidates = result.get("candidates", [])
+        if not candidates:
+            raise ValueError("Gemini returned no results.")
+
+        parts = candidates[0].get("content", {}).get("parts", [])
+        raw = "".join(
+            part.get("text", "") for part in parts if part.get("text")
+        ).strip()
+
         raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw)
         data = json.loads(raw)
-        if not isinstance(data, list): raise ValueError("Expected JSON array")
+
+        if not isinstance(data, list):
+            raise ValueError("Expected a JSON array.")
+
     except Exception as e:
-        raise HTTPException(502, f"Search/parse failed: {str(e)[:400]}")
+        raise HTTPException(502, f"Gemini search failed: {str(e)[:400]}")
+
     con = connect()
     added = 0
+
     for j in data:
         key = normalize(j)
-        if not key or not j.get("source_url"): continue
+        if not key or not j.get("source_url"):
+            continue
+
         cur = con.execute("""INSERT OR IGNORE INTO jobs
         (canonical,posting_hash,title,company,location,salary,annual_usd,nigeria_eligible,source_url,
          application_url,deadline,requirements,fit_summary,evidence,gaps,fit_score,status,next_action,created_at,updated_at)
@@ -173,10 +223,13 @@ Never infer salary or Nigeria eligibility. If either is unknown, mark unknown/un
          j.get("application_url",""),j.get("deadline",""),json.dumps(j.get("requirements",[])),
          j.get("fit_summary",""),json.dumps(j.get("evidence",[])),json.dumps(j.get("gaps",[])),
          int(j.get("fit_score",0) or 0),"Discovered","Review source and fit",utcnow(),utcnow()))
+
         added += cur.rowcount
+
     con.commit()
     rows = con.execute("SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (len(data),)).fetchall()
     con.close()
+
     return {"found": len(data), "added": added, "jobs": [public_job(r) for r in rows]}
 
 @app.post("/api/jobs/{job_id}/pursue")
@@ -200,28 +253,90 @@ def verify(job_id: int, authorization: Optional[str] = Header(None)):
     return {"ok":True,"status":"Verified","note":"This records your verification attestation; the application is still not submitted."}
 
 @app.post("/api/jobs/{job_id}/draft")
+
 def draft(job_id: int, req: DraftRequest, authorization: Optional[str] = Header(None)):
     auth(authorization)
-    if not os.getenv("OPENAI_API_KEY"): raise HTTPException(503,"OPENAI_API_KEY not configured.")
-    con=connect(); row=con.execute("SELECT * FROM jobs WHERE id=?",(job_id,)).fetchone()
-    if not row: con.close(); raise HTTPException(404,"Job not found")
-    job=public_job(row)
-    prompt=f"""Draft a {req.kind} for this role. Use only candidate profile facts below.
+
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        raise HTTPException(503, "GEMINI_API_KEY is not configured.")
+
+    con = connect()
+    row = con.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+
+    if not row:
+        con.close()
+        raise HTTPException(404, "Job not found")
+
+    job = public_job(row)
+
+    prompt = f"""Draft a {req.kind} for this role. Use only candidate profile facts below.
 Candidate profile: {json.dumps(PROFILE)}
 User-added evidence/notes: {req.profile_notes}
 Job: {json.dumps(job)}
+
 Do not invent qualifications, employers, dates, metrics, certificates, language fluency or salary history.
-Use [CONFIRM: ...] placeholders for unsupported facts. Distinguish user-provided claims from documentary evidence.
-Do not say the candidate has applied. Do not send anything. Provide the draft, then a short factual-checklist."""
+Use [CONFIRM: ...] placeholders for unsupported facts.
+Distinguish user-provided claims from documentary evidence.
+Do not say the candidate has applied.
+Do not send anything.
+Provide the draft, then a short factual-checklist."""
+
     try:
-        resp=OpenAI().responses.create(model=MODEL,input=prompt)
-        text=resp.output_text
+        import httpx
+
+        response = httpx.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
+            headers={
+                "x-goog-api-key": api_key,
+                "Content-Type": "application/json"
+            },
+            json={
+                "contents": [{
+                    "parts": [{"text": prompt}]
+                }]
+            },
+            timeout=120
+        )
+
+        response.raise_for_status()
+        result = response.json()
+
+        candidates = result.get("candidates", [])
+        if not candidates:
+            raise ValueError("Gemini returned no response.")
+
+        parts = candidates[0].get("content", {}).get("parts", [])
+        draft_text = "".join(
+            part.get("text", "") for part in parts if part.get("text")
+        ).strip()
+
+        if not draft_text:
+            raise ValueError("Gemini returned an empty draft.")
+
     except Exception as e:
-        con.close(); raise HTTPException(502,str(e)[:400])
-    cur=con.execute("INSERT INTO drafts(job_id,kind,content,created_at) VALUES(?,?,?,?)",(job_id,req.kind,text,utcnow()))
-    audit(con,job_id,"DRAFT_CREATED",f"{req.kind} draft created; not approved or sent.")
-    con.commit(); draft_id=cur.lastrowid; con.close()
-    return {"id":draft_id,"kind":req.kind,"content":text,"sent":False}
+        con.close()
+        raise HTTPException(502, f"Gemini drafting failed: {str(e)[:400]}")
+
+    cur = con.execute(
+        "INSERT INTO drafts(job_id,kind,content,created_at) VALUES(?,?,?,?)",
+        (job_id, req.kind, draft_text, utcnow())
+    )
+
+    audit(con, job_id, "DRAFT_CREATED",
+          f"{req.kind} draft created; not approved or sent.")
+
+    con.commit()
+    draft_id = cur.lastrowid
+    con.close()
+
+    return {
+        "id": draft_id,
+        "kind": req.kind,
+        "content": draft_text,
+        "sent": False
+    }
+
 
 @app.get("/api/audit")
 def audit_log(authorization: Optional[str] = Header(None)):
