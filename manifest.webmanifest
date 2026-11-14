@@ -4,7 +4,7 @@
   "start_url": "/",
   "display": "standalone",
   "background_color": "#fff7fb",
-  "theme_color": "#e98bb8",
+  "theme_color": "#fff7fb",
   "description": "Find suitable jobs, review fit and prepare applications with human approval.",
   "icons": []
 }

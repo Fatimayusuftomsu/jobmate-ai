@@ -47,3 +47,85 @@ body{background:radial-gradient(circle at 82% 5%,#f9e9f5 0,transparent 27%),line
 /* Playful animated JobMate companion + WhatsApp chat */
 .welcome{display:flex;align-items:center;gap:18px}.welcome>div:first-child{position:relative;z-index:1;flex:1}.jobmate-mascot{width:112px;min-width:112px;display:flex;flex-direction:column;align-items:center;position:relative;animation:mascot-float 3.2s ease-in-out infinite}.mascot-body{width:78px;height:70px;border-radius:48% 48% 43% 43%;background:linear-gradient(145deg,#ffd8e8,#c9b4f2);position:relative;box-shadow:inset -7px -7px 0 #ad8bd51c,0 9px 18px #b58ab72b;animation:mascot-bob 2.1s ease-in-out infinite}.mascot-body:before{content:"";position:absolute;top:-9px;left:17px;width:14px;height:18px;background:#f5c4df;border-radius:90% 10% 70% 20%;transform:rotate(-25deg)}.mascot-body:after{content:"";position:absolute;top:-8px;right:16px;width:14px;height:18px;background:#d7c4f4;border-radius:10% 90% 20% 70%;transform:rotate(25deg)}.mascot-eye{position:absolute;top:29px;width:6px;height:9px;border-radius:50%;background:#594766;z-index:2}.eye-left{left:25px}.eye-right{right:25px}.mascot-blush{position:absolute;top:41px;width:12px;height:6px;border-radius:50%;background:#ee9fbd;opacity:.8}.blush-left{left:13px}.blush-right{right:13px}.mascot-smile{position:absolute;top:39px;left:35px;width:9px;height:6px;border-bottom:2px solid #765a7e;border-radius:0 0 9px 9px;z-index:2}.mascot-caption{font-size:9px;font-weight:800;color:#ad78a7;margin-top:8px;white-space:nowrap}.mascot-sparkle{position:absolute;color:#d89abd;font-size:19px;top:-7px;right:7px;animation:sparkle 2s ease-in-out infinite}.wa-pop{opacity:0;transform:translateY(8px);animation:chat-pop .55s ease forwards}.wa-delay-1{animation-delay:.25s}.wa-delay-2{animation-delay:1.15s}.wa-delay-3{animation-delay:2.65s}.wa-typing{display:flex;align-items:center;gap:4px;width:max-content;background:#fff;padding:8px 10px;border-radius:4px 12px 12px 12px;margin:-1px 0 9px 0;color:#8d9a91;box-shadow:0 1px 2px #425c4610;opacity:0;animation:chat-pop .4s ease 1.9s forwards}.wa-typing i{width:4px;height:4px;border-radius:50%;background:#83a992;animation:typing-dot .9s ease-in-out infinite}.wa-typing i:nth-child(2){animation-delay:.15s}.wa-typing i:nth-child(3){animation-delay:.3s}.wa-typing span{font-size:8px;margin-left:4px}@keyframes mascot-float{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-8px) rotate(2deg)}}@keyframes mascot-bob{0%,100%{transform:rotate(-3deg)}50%{transform:rotate(3deg)}}@keyframes sparkle{0%,100%{transform:scale(.75) rotate(0);opacity:.55}50%{transform:scale(1.2) rotate(25deg);opacity:1}}@keyframes chat-pop{to{opacity:1;transform:translateY(0)}}@keyframes typing-dot{0%,60%,100%{transform:translateY(0);opacity:.5}30%{transform:translateY(-3px);opacity:1}}@media(prefers-reduced-motion:reduce){.jobmate-mascot,.mascot-body,.mascot-sparkle,.wa-pop,.wa-typing,.wa-typing i{animation:none!important;opacity:1;transform:none}}
 @media(max-width:600px){.jobmate-mascot{width:75px;min-width:75px;transform:scale(.82);transform-origin:center}.welcome{gap:6px;flex-wrap:wrap}.welcome>div:first-child{min-width:65%}.welcome .primary{position:relative;z-index:1}}
+
+
+/* Aldra-inspired JobMate theme override */
+:root{
+ --navy:#69466f;--blue:#c46b9b;--ink:#49394d;--muted:#927f96;
+ --line:#f0dce9;--bg:#fff7fb;--green:#5d9b83;--purple:#9874c9;
+ --pink:#e9a9c8;--lavender:#e9ddf7;--mint:#dff2e9;--butter:#fff0c7;--cream:#fffaf3;
+}
+body{background:linear-gradient(135deg,#fff7fb 0%,#f8f1ff 48%,#f5fcf8 100%);color:var(--ink)}
+.sidebar{background:rgba(255,255,255,.88);border-right:1px solid #f0dce9}
+.brand-mark{background:linear-gradient(145deg,#e7a2c3,#a98bd4);box-shadow:0 8px 20px #dba7c533}
+.brand b{color:#69466f}.brand b span{color:#c46b9b}
+.nav{color:#927f96;border-radius:14px}
+.nav.active{background:linear-gradient(100deg,#fbe5f0,#f0e8fb);color:#9b5e91}
+.topbar{background:rgba(255,255,255,.86);border-bottom-color:#f0dce9}
+.avatar{background:linear-gradient(135deg,#f0c5dc,#d9c9f1);color:#69466f}
+.primary,.btn-primary{background:linear-gradient(110deg,#d985ae,#a98bd4);border:0;color:#fff;box-shadow:0 7px 18px #d99cbe38}
+.primary:hover,.btn-primary:hover{filter:saturate(1.08);transform:translateY(-1px)}
+.welcome,.hero-card{background:linear-gradient(120deg,#fbe4ef,#eee5fb 62%,#e5f5ec);border:1px solid #f1d9e8;border-radius:24px}
+.welcome h1,.welcome h2{color:#69466f}
+.stat-card,.job-card,.settings-card,.profile-card,.tracker-card,.whatsapp-panel,.discover-card{
+ background:rgba(255,255,255,.9);border:1px solid #f0dce9;border-radius:20px;
+ box-shadow:0 10px 30px rgba(120,82,119,.055)
+}
+.stat-card:nth-child(4n+1){background:linear-gradient(145deg,#fff,#fff0f6)}
+.stat-card:nth-child(4n+2){background:linear-gradient(145deg,#fff,#f2eaff)}
+.stat-card:nth-child(4n+3){background:linear-gradient(145deg,#fff,#effaf4)}
+.stat-card:nth-child(4n){background:linear-gradient(145deg,#fff,#fff7df)}
+.nav:hover{background:#fbecf4}
+input,textarea,select{border:1px solid #ead8e7;border-radius:12px;background:#fffdfd;color:var(--ink)}
+input:focus,textarea:focus,select:focus{outline:3px solid #f5dce9;border-color:#d58ab0}
+.pill.good{background:#e4f4eb;color:#4c8c70}
+.pill.warn{background:#fff1d5;color:#a77732}
+.whatsapp-panel{background:linear-gradient(145deg,#fff,#fff3f8 58%,#f3edff)}
+.wa-preview{border:1px solid #e9d6e6;box-shadow:0 14px 34px #9874c91c}
+.wa-head{background:linear-gradient(100deg,#8fbd9e,#6caa8b)}
+.wa-chat{background-color:#f7f0e8}
+.wa-bubble{border-radius:16px}
+.wa-bubble.wa-in{background:#f1e8fb}
+.wa-bubble:not(.wa-in){background:#fff}
+.wa-avatar{background:linear-gradient(135deg,#f0c1d9,#d9c9f1);color:#69466f}
+.wa-quick span{background:#fff0f6;color:#a45f8b;border:1px solid #f0d5e5}
+.settings-icon.whatsapp{background:#e3f3e9;color:#4f9674}
+footer{color:#a18da3}
+@keyframes aldraFloat{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-8px) rotate(2deg)}}
+@keyframes aldraPulse{0%,100%{box-shadow:0 0 0 0 #d98eb455}50%{box-shadow:0 0 0 10px #d98eb400}}
+.mascot,.mascot-character,.ai-mascot{animation:aldraFloat 3.4s ease-in-out infinite}
+.wa-avatar{animation:aldraPulse 3s ease-in-out infinite}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
+
+
+/* Final selectors matched to the actual JobMate markup */
+.search-panel,.profile-card,.settings-card,.whatsapp-panel{
+  background:rgba(255,255,255,.92);
+  border:1px solid #f0dce9;
+  border-radius:20px;
+  box-shadow:0 10px 30px rgba(120,82,119,.055);
+}
+.stats .stat-card{
+  border:1px solid #f0dce9;
+  border-radius:20px;
+  box-shadow:0 8px 24px rgba(120,82,119,.05);
+}
+.job-list .job-card{
+  background:rgba(255,255,255,.94);
+  border:1px solid #f0dce9;
+  border-radius:18px;
+  box-shadow:0 8px 24px rgba(120,82,119,.05);
+}
+.filter{border:1px solid #efd9e8;border-radius:999px;background:#fff;color:#8d6b89}
+.filter.active{background:#f8e6f0;color:#995d88;border-color:#e8bfd5}
+.search-panel input,.settings-card input{background:#fffdfd;border-color:#ead8e7}
+.page-heading h1,.section-heading h2{color:#69466f}
+.stat-icon{border-radius:14px}
+.jobmate-mascot{animation:mascot-bob 3.4s ease-in-out infinite}
+.wa-pop{animation:chat-pop .55s ease both}
+.wa-delay-1{animation-delay:.3s}.wa-delay-2{animation-delay:1.1s}.wa-delay-3{animation-delay:2.6s}
+.wa-typing i{animation:typing-dot 1s infinite}
+.wa-typing i:nth-child(2){animation-delay:.15s}.wa-typing i:nth-child(3){animation-delay:.3s}
+@media(prefers-reduced-motion:reduce){
+ .jobmate-mascot,.wa-pop,.wa-typing i{animation:none!important}
+}
