@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 load_dotenv()
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DATABASE_PATH", os.path.join(APP_DIR, "jobmate.sqlite3"))
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
@@ -56,7 +57,42 @@ PROFILE = {
 def utcnow():
     return datetime.now(timezone.utc).isoformat()
 
+class PostgresConnectionProxy:
+    """Small adapter so existing parameterized SQL can keep using '?' placeholders."""
+    def __init__(self, connection):
+        self._connection = connection
+    def execute(self, query, params=()):
+        query = query.replace("?", "%s")
+        return self._connection.execute(query, params)
+    def commit(self):
+        return self._connection.commit()
+    def close(self):
+        return self._connection.close()
+
 def connect():
+    """Return a SQLite connection for local development or PostgreSQL in Render."""
+    if DATABASE_URL:
+        import psycopg
+        from psycopg.rows import dict_row
+        con = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+        con.execute("""CREATE TABLE IF NOT EXISTS jobs(
+          id BIGSERIAL PRIMARY KEY, canonical TEXT UNIQUE, posting_hash TEXT,
+          title TEXT, company TEXT, location TEXT, salary TEXT, annual_usd DOUBLE PRECISION,
+          nigeria_eligible TEXT, source_url TEXT, application_url TEXT, deadline TEXT,
+          requirements TEXT, fit_summary TEXT, evidence TEXT, gaps TEXT, fit_score INTEGER,
+          status TEXT DEFAULT 'Discovered', next_action TEXT, created_at TEXT, updated_at TEXT
+        )""")
+        con.execute("""CREATE TABLE IF NOT EXISTS drafts(
+          id BIGSERIAL PRIMARY KEY, job_id BIGINT REFERENCES jobs(id), kind TEXT, content TEXT,
+          created_at TEXT
+        )""")
+        con.execute("""CREATE TABLE IF NOT EXISTS audit(
+          id BIGSERIAL PRIMARY KEY, job_id BIGINT, event TEXT, details TEXT,
+          actor TEXT, created_at TEXT
+        )""")
+        con.commit()
+        return PostgresConnectionProxy(con)
+
     con = sqlite3.connect(DB_PATH)
     con.row_factory = sqlite3.Row
     con.execute("""CREATE TABLE IF NOT EXISTS jobs(
@@ -464,6 +500,7 @@ Return valid JSON only, without Markdown fences or explanatory text.
     con = connect()
     added = 0
     valid_count = 0
+    added_jobs = []
 
     try:
         for j in data:
@@ -488,25 +525,45 @@ Return valid JSON only, without Markdown fences or explanatory text.
             if nigeria_eligible not in ("Yes", "No", "Unverified"):
                 nigeria_eligible = "Unverified"
 
-            cur = con.execute("""INSERT OR IGNORE INTO jobs
+            insert_sql = """INSERT INTO jobs
             (canonical,posting_hash,title,company,location,salary,annual_usd,nigeria_eligible,source_url,
              application_url,deadline,requirements,fit_summary,evidence,gaps,fit_score,status,next_action,created_at,updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (key, digest({
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"""
+            if DATABASE_URL:
+                insert_sql += " ON CONFLICT (canonical) DO NOTHING"
+            else:
+                insert_sql = insert_sql.replace("INSERT INTO jobs", "INSERT OR IGNORE INTO jobs", 1)
+            params = (key, digest({
                 "company": company, "title": title,
                 "location": j.get("location", ""),
                 "source_url": source_url,
                 "application_url": j.get("application_url", "")
             }), title, company, str(j.get("location") or ""), str(j.get("salary") or ""),
-             annual_usd, nigeria_eligible, source_url,
-             str(j.get("application_url") or ""), str(j.get("deadline") or ""),
-             json.dumps(safe_json_list(j.get("requirements"))),
-             str(j.get("fit_summary") or ""),
-             json.dumps(safe_json_list(j.get("evidence"))),
-             json.dumps(safe_json_list(j.get("gaps"))),
-             fit_score, "Discovered", "Review source and fit", utcnow(), utcnow()))
+                annual_usd, nigeria_eligible, source_url,
+                str(j.get("application_url") or ""), str(j.get("deadline") or ""),
+                json.dumps(safe_json_list(j.get("requirements"))),
+                str(j.get("fit_summary") or ""),
+                json.dumps(safe_json_list(j.get("evidence"))),
+                json.dumps(safe_json_list(j.get("gaps"))),
+                fit_score, "Discovered", "Review source and fit", utcnow(), utcnow())
+            cur = con.execute(insert_sql, params)
 
-            added += max(cur.rowcount, 0)
+            if cur.rowcount > 0:
+                added += 1
+                if DATABASE_URL:
+                    saved = con.execute("SELECT id FROM jobs WHERE canonical=?", (key,)).fetchone()
+                    saved_id = saved["id"] if saved else None
+                else:
+                    saved_id = cur.lastrowid
+                added_jobs.append({
+                    "id": saved_id,
+                    "title": title,
+                    "company": company,
+                    "salary": str(j.get("salary") or ""),
+                    "location": str(j.get("location") or ""),
+                    "application_url": str(j.get("application_url") or ""),
+                    "source_url": source_url
+                })
 
         con.commit()
         rows = con.execute(
@@ -516,6 +573,7 @@ Return valid JSON only, without Markdown fences or explanatory text.
         return {
             "found": valid_count,
             "added": added,
+            "added_jobs": added_jobs,
             "provider": provider_used,
             "jobs": [public_job(r) for r in rows]
         }
@@ -572,13 +630,14 @@ Provide the draft, then a short factual-checklist."""
             prompt, use_search=False, requested_provider=req.provider
         )
         cur = con.execute(
-            "INSERT INTO drafts(job_id,kind,content,created_at) VALUES(?,?,?,?)",
+            "INSERT INTO drafts(job_id,kind,content,created_at) VALUES(?,?,?,?) RETURNING id",
             (job_id, req.kind, draft_text, utcnow())
         )
         audit(con, job_id, "DRAFT_CREATED",
               f"{req.kind} draft created; not approved or sent.")
         con.commit()
-        draft_id = cur.lastrowid
+        draft_row = cur.fetchone()
+        draft_id = draft_row["id"] if DATABASE_URL else draft_row[0]
         return {
             "id": draft_id,
             "kind": req.kind,
