@@ -15,6 +15,9 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-6.1-sol").strip() or "gpt-6.1-sol"
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile").strip() or "llama-3.3-70b-versatile"
+GROQ_SEARCH_MODEL = os.getenv("GROQ_SEARCH_MODEL", "openai/gpt-oss-20b").strip() or "openai/gpt-oss-20b"
 AI_PRIMARY_PROVIDER = os.getenv("AI_PRIMARY_PROVIDER", "gemini").strip().lower()
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "change-this-before-deploying")
 WA_TOKEN = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
@@ -112,12 +115,12 @@ def auth(authorization):
 class SearchRequest(BaseModel):
     query: str = Field(min_length=5, max_length=2000)
     domains: list[str] = Field(default_factory=list)
-    provider: str = Field(default="auto", pattern="^(auto|gemini|openai)$")
+    provider: str = Field(default="auto", pattern="^(auto|gemini|groq|openai)$")
 
 class DraftRequest(BaseModel):
     kind: str = Field(default="Cover letter", max_length=80)
     profile_notes: str = Field(default="", max_length=5000)
-    provider: str = Field(default="auto", pattern="^(auto|gemini|openai)$")
+    provider: str = Field(default="auto", pattern="^(auto|gemini|groq|openai)$")
 
 @app.get("/")
 def home():
@@ -138,13 +141,17 @@ def health():
 @app.get("/api/ai/status")
 def ai_status(authorization: Optional[str] = Header(None)):
     auth(authorization)
-    primary = AI_PRIMARY_PROVIDER if AI_PRIMARY_PROVIDER in ("gemini", "openai") else "gemini"
+    primary = AI_PRIMARY_PROVIDER if AI_PRIMARY_PROVIDER in ("gemini", "groq", "openai") else "gemini"
+    chain = [primary] + [p for p in ("gemini", "groq", "openai") if p != primary]
     return {
         "primary_provider": primary,
-        "fallback_provider": "openai" if primary == "gemini" else "gemini",
+        "fallback_order": chain,
         "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+        "groq_configured": bool(os.getenv("GROQ_API_KEY", "").strip()),
         "openai_configured": bool(os.getenv("OPENAI_API_KEY", "").strip()),
         "gemini_model": os.getenv("GEMINI_MODEL", MODEL),
+        "groq_model": os.getenv("GROQ_MODEL", GROQ_MODEL),
+        "groq_search_model": os.getenv("GROQ_SEARCH_MODEL", GROQ_SEARCH_MODEL),
         "openai_model": os.getenv("OPENAI_MODEL", OPENAI_MODEL)
     }
 
@@ -218,6 +225,57 @@ def gemini_generate(prompt: str, use_search: bool = False) -> str:
     return output
 
 
+def groq_generate(prompt: str, use_search: bool = False) -> str:
+    """Generate text with Groq. Browser search uses a Groq model that supports it."""
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        raise AIProviderError("Groq is not configured: GROQ_API_KEY is missing.")
+
+    model = (
+        os.getenv("GROQ_SEARCH_MODEL", GROQ_SEARCH_MODEL).strip()
+        if use_search
+        else os.getenv("GROQ_MODEL", GROQ_MODEL).strip()
+    )
+    payload = {
+        "model": model or (GROQ_SEARCH_MODEL if use_search else GROQ_MODEL),
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.2,
+        "max_completion_tokens": 6000
+    }
+    if use_search:
+        payload["tools"] = [{"type": "browser_search"}]
+        payload["tool_choice"] = "required"
+
+    try:
+        response = httpx.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=120
+        )
+    except httpx.TimeoutException:
+        raise AIProviderError("Groq request timed out.")
+    except httpx.RequestError as exc:
+        raise AIProviderError(f"Groq connection failed: {str(exc)[:180]}")
+
+    if response.is_error:
+        try:
+            detail = response.json().get("error", {}).get("message", "No error details.")
+        except Exception:
+            detail = "No error details."
+        raise AIProviderError(f"Groq HTTP {response.status_code}: {detail[:250]}")
+
+    try:
+        result = response.json()
+        output = result["choices"][0]["message"].get("content") or ""
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise AIProviderError("Groq returned an invalid response.")
+
+    if not isinstance(output, str) or not output.strip():
+        raise AIProviderError("Groq returned no text output.")
+    return output.strip()
+
+
 def _openai_response_text(result: dict) -> str:
     """Extract text from the OpenAI Responses API output."""
     direct_text = result.get("output_text")
@@ -288,18 +346,15 @@ def generate_ai_text(
     use_search: bool = False,
     requested_provider: str = "auto"
 ):
-    """
-    auto = Gemini first, OpenAI fallback.
-    gemini/openai = explicitly use one provider only.
-    Returns (generated_text, provider_used).
-    """
+    """Auto mode: configured primary first, then the other providers as fallbacks."""
     selected = (requested_provider or "auto").strip().lower()
-    if selected not in ("auto", "gemini", "openai"):
-        raise HTTPException(400, "provider must be auto, gemini or openai.")
+    allowed = ("auto", "gemini", "groq", "openai")
+    if selected not in allowed:
+        raise HTTPException(400, "provider must be auto, gemini, groq or openai.")
 
     if selected == "auto":
-        primary = AI_PRIMARY_PROVIDER if AI_PRIMARY_PROVIDER in ("gemini", "openai") else "gemini"
-        providers = [primary, "openai" if primary == "gemini" else "gemini"]
+        primary = AI_PRIMARY_PROVIDER if AI_PRIMARY_PROVIDER in ("gemini", "groq", "openai") else "gemini"
+        providers = [primary] + [p for p in ("gemini", "groq", "openai") if p != primary]
     else:
         providers = [selected]
 
@@ -308,14 +363,14 @@ def generate_ai_text(
         try:
             if provider == "gemini":
                 return gemini_generate(prompt, use_search), "gemini"
-            return openai_generate(prompt, use_search), "openai"
+            if provider == "groq":
+                return groq_generate(prompt, use_search), "groq"
+            if provider == "openai":
+                return openai_generate(prompt, use_search), "openai"
         except AIProviderError as exc:
             errors.append(f"{provider}: {str(exc)}")
 
-    raise HTTPException(
-        502,
-        "AI provider request failed. " + " | ".join(errors)
-    )
+    raise HTTPException(502, "All AI providers failed. " + " | ".join(errors))
 
 
 
@@ -324,12 +379,12 @@ def parse_json_array(raw: str) -> list:
     cleaned = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", raw.strip(), flags=re.IGNORECASE)
     start = cleaned.find("[")
     if start < 0:
-        raise ValueError("Gemini did not return a JSON array.")
+        raise ValueError("The AI provider did not return a JSON array.")
     parsed, _ = json.JSONDecoder().raw_decode(cleaned[start:])
     if not isinstance(parsed, list):
-        raise ValueError("Expected Gemini to return a JSON array.")
+        raise ValueError("Expected the AI provider to return a JSON array.")
     if not all(isinstance(item, dict) for item in parsed):
-        raise ValueError("Gemini returned a job entry that was not a JSON object.")
+        raise ValueError("The AI provider returned a job entry that was not a JSON object.")
     return parsed
 
 
@@ -402,9 +457,9 @@ Return valid JSON only, without Markdown fences or explanatory text.
     except HTTPException:
         raise
     except (ValueError, json.JSONDecodeError) as e:
-        raise HTTPException(502, f"Gemini search response could not be parsed: {str(e)[:250]}")
+        raise HTTPException(502, f"AI search response could not be parsed: {str(e)[:250]}")
     except Exception as e:
-        raise HTTPException(502, f"Gemini search failed: {str(e)[:250]}")
+        raise HTTPException(502, f"AI search failed: {str(e)[:250]}")
 
     con = connect()
     added = 0
