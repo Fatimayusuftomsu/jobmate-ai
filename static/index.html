@@ -9,7 +9,7 @@
 <body>
 <div class="app-shell">
   <aside class="sidebar" id="sidebar">
-    <div class="brand"><div class="brand-mark">J</div><div><b>JobMate <span>AI</span></b><small>YOUR CAREER COMPANION</small></div></div>
+    <div class="brand"><div class="brand-mark">J<span>✦</span></div><div><b>JobMate <span>AI</span></b><small>YOUR CAREER COMPANION</small></div></div>
     <nav>
       <button class="nav active" data-view="home">⌂ <span>Overview</span></button>
       <button class="nav" data-view="discover">⌕ <span>Find opportunities</span></button>
@@ -23,7 +23,7 @@
     <header class="topbar"><button class="hamburger" id="hamburger">☰</button><div class="top-title">Your career workspace</div><div class="top-actions"><span class="live-dot"></span><span>Private workspace</span><div class="avatar">FY</div></div></header>
     <section class="content">
       <section class="view active" id="view-home">
-        <div class="welcome"><div><div class="eyebrow">YOUR NEXT OPPORTUNITY STARTS HERE</div><h1>Good evening, Fatima <span>✦</span></h1><p>Let's find work that values your expertise.</p></div><button class="primary" data-go="discover">Find jobs <b>↗</b></button></div>
+        <div class="welcome"><div><div class="eyebrow">A LITTLE CAREER MAGIC ✨</div><h1>Good evening, Fatima <span>✦</span></h1><p>Big dreams, brilliant opportunities. Let’s make your next move count.</p></div><div class="jobmate-mascot" aria-label="Cute animated JobMate character" role="img"><div class="mascot-sparkle sparkle-one">✦</div><div class="mascot-body"><i class="mascot-eye eye-left"></i><i class="mascot-eye eye-right"></i><i class="mascot-blush blush-left"></i><i class="mascot-blush blush-right"></i><i class="mascot-smile"></i></div><span class="mascot-caption">you’ve got this!</span></div><button class="primary" data-go="discover">Find jobs <b>↗</b></button></div>
         <div class="stats">
           <div class="stat-card"><div class="stat-icon blue">⌕</div><small>Opportunities found</small><strong id="stat-total">0</strong><span>Saved in your workspace</span></div>
           <div class="stat-card"><div class="stat-icon purple">▤</div><small>Roles you're pursuing</small><strong id="stat-pursued">0</strong><span>Chosen by you</span></div>
@@ -69,7 +69,15 @@
       <section class="view" id="view-settings">
         <div class="page-heading"><div class="eyebrow">CONNECTED WORKSPACE</div><h1>Settings & WhatsApp</h1><p>Secure your workspace and connect the tools you use.</p></div>
         <div class="settings-card"><div class="settings-icon">⌘</div><div><h3>API access token</h3><p>Your workspace token is used to access your private job records. It stays in this browser session.</p><input id="token-input" type="password" placeholder="Paste your workspace access token"><button class="primary small" id="save-token">Save access token</button><span id="token-status" class="small-note"></span></div></div>
-        <div class="settings-card"><div class="settings-icon whatsapp">◉</div><div><h3>WhatsApp Business integration</h3><p>Connect a WhatsApp Business Platform number to receive job summaries and manage your pursued list. This requires a Meta developer app, a business phone number, access token and webhook configuration.</p><div class="integration-state"><span class="amber-dot"></span>Backend adapter included · credentials not connected</div><div class="code-chip">HELP · JOBS · STATUS · PURSUE [ID]</div><a href="https://developers.facebook.com/docs/whatsapp/cloud-api" target="_blank" rel="noreferrer">WhatsApp Cloud API setup guide ↗</a></div></div>
+        <div class="whatsapp-panel">
+          <div class="wa-intro"><div class="settings-icon whatsapp">☘</div><div><span class="wa-kicker">YOUR CAREER SIDEKICK</span><h3>JobMate on WhatsApp</h3><p>Bring your job updates into the chat you already use. Get summaries, check your pipeline and ask for your latest status.</p></div></div>
+          <div class="wa-preview"><div class="wa-head"><div class="wa-avatar">J<span>✦</span></div><div><b>JobMate AI</b><small>Career companion · Business</small></div><span class="wa-online">●</span></div>
+            <div class="wa-chat"><div class="wa-bubble wa-pop wa-delay-1">Hey there! 💕 Ready for your next opportunity?<small>9:41 AM</small></div><div class="wa-bubble wa-in wa-pop wa-delay-2">Show me my latest jobs ✨<small>9:42 AM</small></div><div class="wa-typing" aria-label="JobMate is typing"><i></i><i></i><i></i><span>JobMate is typing</span></div><div class="wa-bubble wa-pop wa-delay-3">Of course! I can help you check your saved opportunities and the roles you’re pursuing. 🌷<small>9:42 AM</small></div><div class="wa-quick"><span>JOBS</span><span>STATUS</span><span>HELP</span></div></div>
+            <div class="wa-compose"><span>Message JobMate…</span><b>➤</b></div></div>
+          <div class="integration-state"><span class="amber-dot"></span>Backend adapter included · credentials not connected</div><div class="code-chip">HELP · JOBS · STATUS · PURSUE [ID]</div>
+          <a href="https://developers.facebook.com/docs/whatsapp/cloud-api" target="_blank" rel="noreferrer">WhatsApp Cloud API setup guide ↗</a>
+          <p class="wa-footnote">Preview only — connect your WhatsApp Business Platform credentials to activate real messages.</p>
+        </div>
         <div class="settings-card"><div class="settings-icon">🔐</div><div><h3>Human approval safeguards</h3><p>Searching does not apply. Pursuing a role does not submit an application. Drafting does not send an email. This version has no application-submit or outbound recruiter-email function.</p></div></div>
         <div class="settings-card"><div class="settings-icon">⌁</div><div><h3>Install JobMate on your phone</h3><p>Once hosted on a secure HTTPS website, open it in Chrome, tap the browser menu and choose <b>Install app</b> or <b>Add to Home screen</b>.</p></div></div>
       </section>
