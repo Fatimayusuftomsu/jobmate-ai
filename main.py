@@ -12,7 +12,10 @@ load_dotenv()
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DATABASE_PATH", os.path.join(APP_DIR, "jobmate.sqlite3"))
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-6.1-sol").strip() or "gpt-6.1-sol"
+AI_PRIMARY_PROVIDER = os.getenv("AI_PRIMARY_PROVIDER", "gemini").strip().lower()
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "change-this-before-deploying")
 WA_TOKEN = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
 WA_PHONE_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
@@ -88,8 +91,15 @@ def public_job(r):
     for k in ("requirements","evidence","gaps"):
         try: d[k] = json.loads(d[k] or "[]")
         except Exception: d[k] = []
-    d["meets_hard_filters"] = bool(d["nigeria_eligible"] == "Yes" and d["annual_usd"] is not None
-                                   and float(d["annual_usd"]) >= 36000 and d["source_url"] and d["application_url"])
+    annual = safe_number(d.get("annual_usd"), None)
+    d["annual_usd"] = annual
+    d["meets_hard_filters"] = bool(
+        d["nigeria_eligible"] == "Yes"
+        and annual is not None
+        and annual >= 36000
+        and d.get("source_url")
+        and d.get("application_url")
+    )
     return d
 
 def auth(authorization):
@@ -101,11 +111,13 @@ def auth(authorization):
 
 class SearchRequest(BaseModel):
     query: str = Field(min_length=5, max_length=2000)
-    domains: list[str] = []
+    domains: list[str] = Field(default_factory=list)
+    provider: str = Field(default="auto", pattern="^(auto|gemini|openai)$")
 
 class DraftRequest(BaseModel):
     kind: str = Field(default="Cover letter", max_length=80)
     profile_notes: str = Field(default="", max_length=5000)
+    provider: str = Field(default="auto", pattern="^(auto|gemini|openai)$")
 
 @app.get("/")
 def home():
@@ -123,6 +135,20 @@ def service_worker():
 def health():
     return {"ok": True, "service": "JobMate AI", "whatsapp_configured": bool(WA_TOKEN and WA_PHONE_ID)}
 
+@app.get("/api/ai/status")
+def ai_status(authorization: Optional[str] = Header(None)):
+    auth(authorization)
+    primary = AI_PRIMARY_PROVIDER if AI_PRIMARY_PROVIDER in ("gemini", "openai") else "gemini"
+    return {
+        "primary_provider": primary,
+        "fallback_provider": "openai" if primary == "gemini" else "gemini",
+        "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+        "openai_configured": bool(os.getenv("OPENAI_API_KEY", "").strip()),
+        "gemini_model": os.getenv("GEMINI_MODEL", MODEL),
+        "openai_model": os.getenv("OPENAI_MODEL", OPENAI_MODEL)
+    }
+
+
 @app.get("/api/jobs")
 def jobs(authorization: Optional[str] = Header(None)):
     auth(authorization)
@@ -131,14 +157,206 @@ def jobs(authorization: Optional[str] = Header(None)):
     con.close()
     return [public_job(r) for r in rows]
 
-@app.post("/api/search")
 
+class AIProviderError(Exception):
+    """A safe, user-displayable upstream provider error."""
+    pass
+
+
+def gemini_generate(prompt: str, use_search: bool = False) -> str:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    model = os.getenv("GEMINI_MODEL", MODEL).strip() or MODEL
+    if not api_key:
+        raise AIProviderError("Gemini is not configured: GEMINI_API_KEY is missing.")
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    payload = {"contents": [{"parts": [{"text": prompt}]}]}
+    if use_search:
+        payload["tools"] = [{"google_search": {}}]
+
+    try:
+        response = httpx.post(
+            url,
+            headers={
+                "x-goog-api-key": api_key,
+                "Content-Type": "application/json"
+            },
+            json=payload,
+            timeout=120
+        )
+    except httpx.TimeoutException:
+        raise AIProviderError("Gemini request timed out.")
+    except httpx.RequestError as exc:
+        raise AIProviderError(f"Gemini connection failed: {str(exc)[:180]}")
+
+    if response.is_error:
+        try:
+            detail = response.json().get("error", {}).get("message", "No error details.")
+        except Exception:
+            detail = "No error details."
+        raise AIProviderError(f"Gemini HTTP {response.status_code}: {detail[:250]}")
+
+    try:
+        result = response.json()
+    except ValueError:
+        raise AIProviderError("Gemini returned invalid JSON.")
+
+    candidates = result.get("candidates") or []
+    if not candidates:
+        reason = result.get("promptFeedback", {}).get("blockReason", "No candidate returned.")
+        raise AIProviderError(f"Gemini returned no candidate: {reason}")
+
+    parts = candidates[0].get("content", {}).get("parts", [])
+    output = "".join(
+        part.get("text", "") for part in parts
+        if isinstance(part, dict) and part.get("text")
+    ).strip()
+
+    if not output:
+        finish_reason = candidates[0].get("finishReason", "unknown")
+        raise AIProviderError(f"Gemini returned no text. Finish reason: {finish_reason}")
+    return output
+
+
+def _openai_response_text(result: dict) -> str:
+    """Extract text from the OpenAI Responses API output."""
+    direct_text = result.get("output_text")
+    if isinstance(direct_text, str) and direct_text.strip():
+        return direct_text.strip()
+
+    chunks = []
+    for item in result.get("output", []):
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "message":
+            for content in item.get("content", []):
+                if isinstance(content, dict) and content.get("type") == "output_text":
+                    text_value = content.get("text", "")
+                    if text_value:
+                        chunks.append(text_value)
+    return "\n".join(chunks).strip()
+
+
+def openai_generate(prompt: str, use_search: bool = False) -> str:
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    model = os.getenv("OPENAI_MODEL", OPENAI_MODEL).strip() or OPENAI_MODEL
+    if not api_key:
+        raise AIProviderError("OpenAI fallback is not configured: OPENAI_API_KEY is missing.")
+
+    payload = {
+        "model": model,
+        "input": prompt
+    }
+    if use_search:
+        payload["tools"] = [{"type": "web_search"}]
+
+    try:
+        response = httpx.post(
+            "https://api.openai.com/v1/responses",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json"
+            },
+            json=payload,
+            timeout=120
+        )
+    except httpx.TimeoutException:
+        raise AIProviderError("OpenAI request timed out.")
+    except httpx.RequestError as exc:
+        raise AIProviderError(f"OpenAI connection failed: {str(exc)[:180]}")
+
+    if response.is_error:
+        try:
+            detail = response.json().get("error", {}).get("message", "No error details.")
+        except Exception:
+            detail = "No error details."
+        raise AIProviderError(f"OpenAI HTTP {response.status_code}: {detail[:250]}")
+
+    try:
+        result = response.json()
+    except ValueError:
+        raise AIProviderError("OpenAI returned invalid JSON.")
+
+    output = _openai_response_text(result)
+    if not output:
+        raise AIProviderError("OpenAI returned no text output.")
+    return output
+
+
+def generate_ai_text(
+    prompt: str,
+    use_search: bool = False,
+    requested_provider: str = "auto"
+):
+    """
+    auto = Gemini first, OpenAI fallback.
+    gemini/openai = explicitly use one provider only.
+    Returns (generated_text, provider_used).
+    """
+    selected = (requested_provider or "auto").strip().lower()
+    if selected not in ("auto", "gemini", "openai"):
+        raise HTTPException(400, "provider must be auto, gemini or openai.")
+
+    if selected == "auto":
+        primary = AI_PRIMARY_PROVIDER if AI_PRIMARY_PROVIDER in ("gemini", "openai") else "gemini"
+        providers = [primary, "openai" if primary == "gemini" else "gemini"]
+    else:
+        providers = [selected]
+
+    errors = []
+    for provider in providers:
+        try:
+            if provider == "gemini":
+                return gemini_generate(prompt, use_search), "gemini"
+            return openai_generate(prompt, use_search), "openai"
+        except AIProviderError as exc:
+            errors.append(f"{provider}: {str(exc)}")
+
+    raise HTTPException(
+        502,
+        "AI provider request failed. " + " | ".join(errors)
+    )
+
+
+
+def parse_json_array(raw: str) -> list:
+    """Parse a JSON array even if Gemini wraps it in a Markdown code fence or extra text."""
+    cleaned = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", raw.strip(), flags=re.IGNORECASE)
+    start = cleaned.find("[")
+    if start < 0:
+        raise ValueError("Gemini did not return a JSON array.")
+    parsed, _ = json.JSONDecoder().raw_decode(cleaned[start:])
+    if not isinstance(parsed, list):
+        raise ValueError("Expected Gemini to return a JSON array.")
+    if not all(isinstance(item, dict) for item in parsed):
+        raise ValueError("Gemini returned a job entry that was not a JSON object.")
+    return parsed
+
+
+def safe_json_list(value):
+    """Keep database JSON columns predictable."""
+    if isinstance(value, list):
+        return value
+    if value is None:
+        return []
+    return [value]
+
+
+def safe_number(value, default=0):
+    try:
+        if value is None or isinstance(value, bool):
+            return default
+        number = float(value)
+        if number != number or number in (float("inf"), float("-inf")):
+            return default
+        return number
+    except (TypeError, ValueError):
+        return default
+
+
+@app.post("/api/search")
 def search(req: SearchRequest, authorization: Optional[str] = Header(None)):
     auth(authorization)
-
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        raise HTTPException(503, "GEMINI_API_KEY is not configured on the server.")
 
     domains = [d.strip() for d in req.domains if d.strip()]
     domain_note = ", ".join(domains) if domains else "official employer career sites and reputable job boards"
@@ -150,87 +368,105 @@ Preferred sources: {domain_note}
 Candidate profile (not independently documentary verified): {json.dumps(PROFILE)}
 
 Hard requirements:
-- Explicitly accepts applicants based in Nigeria.
-- Advertised compensation at least USD 36,000 annualized.
-- Paid role, with original source and application URL available.
+- Explicitly accepts applicants based in Nigeria. Do not assume remote means worldwide.
+- Advertised compensation is at least USD 36,000 annualized. Do not infer or estimate missing pay.
+- Paid role, with original source URL and application URL available.
+- Prefer full-time, contract or consulting roles.
+- Search for relevant language, Hausa, AI data, LLM evaluation, localization, linguistic QA,
+  speech data, annotation and program/operations roles.
+- Return only real postings that can be traced to the original employer or a reputable source.
+- Do not invent job titles, companies, salaries, URLs, deadlines or eligibility.
 
-Return up to 15 postings as a JSON array with fields:
+Return a JSON array only. Each array item must be an object with these fields:
 title, company, location, salary, annual_usd, nigeria_eligible,
 source_url, application_url, deadline, requirements, fit_summary,
 evidence, gaps, fit_score, verification_note.
 
+For nigeria_eligible use exactly "Yes", "No", or "Unverified".
+For unknown annual_usd use null. requirements, evidence and gaps must be arrays.
+fit_score must be an integer from 0 to 100.
 Never infer salary or Nigeria eligibility. If unknown, mark unverified.
 Distinguish profile statements from verified documentary proof.
 Never invent qualifications.
 Exclude expired, unpaid, commission-only, suspicious or vague postings.
 Do not apply, fill forms, contact employers or send messages.
-Return JSON only, no markdown.
+If no qualifying roles are found, return [].
+Return valid JSON only, without Markdown fences or explanatory text.
 """
 
     try:
-        import httpx
-
-        response = httpx.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
-            headers={
-                "x-goog-api-key": api_key,
-                "Content-Type": "application/json"
-            },
-            json={
-                "contents": [{
-                    "parts": [{"text": prompt}]
-                }],
-                "tools": [{"google_search": {}}]
-            },
-            timeout=120
+        raw, provider_used = generate_ai_text(
+            prompt, use_search=True, requested_provider=req.provider
         )
-
-        response.raise_for_status()
-        result = response.json()
-
-        candidates = result.get("candidates", [])
-        if not candidates:
-            raise ValueError("Gemini returned no results.")
-
-        parts = candidates[0].get("content", {}).get("parts", [])
-        raw = "".join(
-            part.get("text", "") for part in parts if part.get("text")
-        ).strip()
-
-        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw)
-        data = json.loads(raw)
-
-        if not isinstance(data, list):
-            raise ValueError("Expected a JSON array.")
-
+        data = parse_json_array(raw)
+    except HTTPException:
+        raise
+    except (ValueError, json.JSONDecodeError) as e:
+        raise HTTPException(502, f"Gemini search response could not be parsed: {str(e)[:250]}")
     except Exception as e:
-        raise HTTPException(502, f"Gemini search failed: {str(e)[:400]}")
+        raise HTTPException(502, f"Gemini search failed: {str(e)[:250]}")
 
     con = connect()
     added = 0
+    valid_count = 0
 
-    for j in data:
-        key = normalize(j)
-        if not key or not j.get("source_url"):
-            continue
+    try:
+        for j in data:
+            title = str(j.get("title") or "").strip()
+            company = str(j.get("company") or "").strip()
+            source_url = str(j.get("source_url") or "").strip()
+            if not title or not company or not source_url.startswith(("https://", "http://")):
+                continue
 
-        cur = con.execute("""INSERT OR IGNORE INTO jobs
-        (canonical,posting_hash,title,company,location,salary,annual_usd,nigeria_eligible,source_url,
-         application_url,deadline,requirements,fit_summary,evidence,gaps,fit_score,status,next_action,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (key,digest(j),j.get("title",""),j.get("company",""),j.get("location",""),j.get("salary",""),
-         j.get("annual_usd"),j.get("nigeria_eligible","Unverified"),j.get("source_url",""),
-         j.get("application_url",""),j.get("deadline",""),json.dumps(j.get("requirements",[])),
-         j.get("fit_summary",""),json.dumps(j.get("evidence",[])),json.dumps(j.get("gaps",[])),
-         int(j.get("fit_score",0) or 0),"Discovered","Review source and fit",utcnow(),utcnow()))
+            valid_count += 1
+            key = normalize({"company": company, "title": title})
+            if not key:
+                continue
 
-        added += cur.rowcount
+            annual_usd = j.get("annual_usd")
+            annual_usd = safe_number(annual_usd, None) if annual_usd is not None else None
+            if annual_usd is not None and annual_usd <= 0:
+                annual_usd = None
 
-    con.commit()
-    rows = con.execute("SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (len(data),)).fetchall()
-    con.close()
+            fit_score = int(max(0, min(100, safe_number(j.get("fit_score"), 0))))
+            nigeria_eligible = str(j.get("nigeria_eligible") or "Unverified").strip()
+            if nigeria_eligible not in ("Yes", "No", "Unverified"):
+                nigeria_eligible = "Unverified"
 
-    return {"found": len(data), "added": added, "jobs": [public_job(r) for r in rows]}
+            cur = con.execute("""INSERT OR IGNORE INTO jobs
+            (canonical,posting_hash,title,company,location,salary,annual_usd,nigeria_eligible,source_url,
+             application_url,deadline,requirements,fit_summary,evidence,gaps,fit_score,status,next_action,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (key, digest({
+                "company": company, "title": title,
+                "location": j.get("location", ""),
+                "source_url": source_url,
+                "application_url": j.get("application_url", "")
+            }), title, company, str(j.get("location") or ""), str(j.get("salary") or ""),
+             annual_usd, nigeria_eligible, source_url,
+             str(j.get("application_url") or ""), str(j.get("deadline") or ""),
+             json.dumps(safe_json_list(j.get("requirements"))),
+             str(j.get("fit_summary") or ""),
+             json.dumps(safe_json_list(j.get("evidence"))),
+             json.dumps(safe_json_list(j.get("gaps"))),
+             fit_score, "Discovered", "Review source and fit", utcnow(), utcnow()))
+
+            added += max(cur.rowcount, 0)
+
+        con.commit()
+        rows = con.execute(
+            "SELECT * FROM jobs ORDER BY id DESC LIMIT ?",
+            (max(valid_count, 1),)
+        ).fetchall()
+        return {
+            "found": valid_count,
+            "added": added,
+            "provider": provider_used,
+            "jobs": [public_job(r) for r in rows]
+        }
+    finally:
+        con.close()
+
 
 @app.post("/api/jobs/{job_id}/pursue")
 def pursue(job_id: int, authorization: Optional[str] = Header(None)):
@@ -253,13 +489,8 @@ def verify(job_id: int, authorization: Optional[str] = Header(None)):
     return {"ok":True,"status":"Verified","note":"This records your verification attestation; the application is still not submitted."}
 
 @app.post("/api/jobs/{job_id}/draft")
-
 def draft(job_id: int, req: DraftRequest, authorization: Optional[str] = Header(None)):
     auth(authorization)
-
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        raise HTTPException(503, "GEMINI_API_KEY is not configured.")
 
     con = connect()
     row = con.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
@@ -269,7 +500,6 @@ def draft(job_id: int, req: DraftRequest, authorization: Optional[str] = Header(
         raise HTTPException(404, "Job not found")
 
     job = public_job(row)
-
     prompt = f"""Draft a {req.kind} for this role. Use only candidate profile facts below.
 Candidate profile: {json.dumps(PROFILE)}
 User-added evidence/notes: {req.profile_notes}
@@ -283,59 +513,26 @@ Do not send anything.
 Provide the draft, then a short factual-checklist."""
 
     try:
-        import httpx
-
-        response = httpx.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
-            headers={
-                "x-goog-api-key": api_key,
-                "Content-Type": "application/json"
-            },
-            json={
-                "contents": [{
-                    "parts": [{"text": prompt}]
-                }]
-            },
-            timeout=120
+        draft_text, provider_used = generate_ai_text(
+            prompt, use_search=False, requested_provider=req.provider
         )
-
-        response.raise_for_status()
-        result = response.json()
-
-        candidates = result.get("candidates", [])
-        if not candidates:
-            raise ValueError("Gemini returned no response.")
-
-        parts = candidates[0].get("content", {}).get("parts", [])
-        draft_text = "".join(
-            part.get("text", "") for part in parts if part.get("text")
-        ).strip()
-
-        if not draft_text:
-            raise ValueError("Gemini returned an empty draft.")
-
-    except Exception as e:
+        cur = con.execute(
+            "INSERT INTO drafts(job_id,kind,content,created_at) VALUES(?,?,?,?)",
+            (job_id, req.kind, draft_text, utcnow())
+        )
+        audit(con, job_id, "DRAFT_CREATED",
+              f"{req.kind} draft created; not approved or sent.")
+        con.commit()
+        draft_id = cur.lastrowid
+        return {
+            "id": draft_id,
+            "kind": req.kind,
+            "content": draft_text,
+            "provider": provider_used,
+            "sent": False
+        }
+    finally:
         con.close()
-        raise HTTPException(502, f"Gemini drafting failed: {str(e)[:400]}")
-
-    cur = con.execute(
-        "INSERT INTO drafts(job_id,kind,content,created_at) VALUES(?,?,?,?)",
-        (job_id, req.kind, draft_text, utcnow())
-    )
-
-    audit(con, job_id, "DRAFT_CREATED",
-          f"{req.kind} draft created; not approved or sent.")
-
-    con.commit()
-    draft_id = cur.lastrowid
-    con.close()
-
-    return {
-        "id": draft_id,
-        "kind": req.kind,
-        "content": draft_text,
-        "sent": False
-    }
 
 
 @app.get("/api/audit")
