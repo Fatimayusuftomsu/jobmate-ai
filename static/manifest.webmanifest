@@ -3,8 +3,8 @@
   "short_name": "JobMate AI",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#fff7fb",
-  "theme_color": "#fff7fb",
+  "background_color": "#f6f8fc",
+  "theme_color": "#f8eaf1",
   "description": "Find suitable jobs, review fit and prepare applications with human approval.",
   "icons": []
 }

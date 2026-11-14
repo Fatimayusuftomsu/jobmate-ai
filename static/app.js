@@ -25,3 +25,19 @@ function closeModal(){$("#modal").classList.add("hidden")}$("#modal-close").oncl
 $$(".filter").forEach(b=>b.onclick=()=>{$$(".filter").forEach(x=>x.classList.remove("active"));b.classList.add("active");filter=b.dataset.filter;renderJobs()});
 if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));
 loadJobs();
+
+
+// Mobile hybrid navigation and the friendly in-app navigation helper.
+function syncMobileNav(view){
+  $$(".mobile-nav-item").forEach(n=>n.classList.toggle("active",n.dataset.view===view));
+}
+const originalGo = go;
+go = function(view){ originalGo(view); syncMobileNav(view); };
+$$(".mobile-nav-item").forEach(n=>n.addEventListener("click",()=>go(n.dataset.view)));
+const matePanel=$("#mate-panel");
+$("#mate-launcher").addEventListener("click",()=>matePanel.classList.toggle("hidden"));
+$("#mate-close").addEventListener("click",()=>matePanel.classList.add("hidden"));
+$$("[data-mate-go]").forEach(b=>b.addEventListener("click",()=>{
+  go(b.dataset.mateGo);
+  matePanel.classList.add("hidden");
+}));
