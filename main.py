@@ -170,10 +170,28 @@ def manifest():
 def service_worker():
     return FileResponse(os.path.join(APP_DIR, "static", "sw.js"), media_type="application/javascript")
 
+
 @app.get("/api/health")
 def health():
-    return {"ok": True, "service": "JobMate AI", "whatsapp_configured": bool(WA_TOKEN and WA_PHONE_ID)}
+    database_connected = False
+    database_backend = "postgresql" if DATABASE_URL else "sqlite"
 
+    try:
+        con = connect()
+        con.execute("SELECT 1").fetchone()
+        con.close()
+        database_connected = True
+    except Exception:
+        database_connected = False
+
+    return {
+        "ok": True,
+        "service": "JobMate AI",
+        "whatsapp_configured": bool(WA_TOKEN and WA_PHONE_ID),
+        "database_backend": database_backend,
+        "database_connected": database_connected
+    }
+  
 @app.get("/api/ai/status")
 def ai_status(authorization: Optional[str] = Header(None)):
     auth(authorization)
